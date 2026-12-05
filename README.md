@@ -604,7 +604,7 @@ Para rodar no seu computador (Docker com pelo menos 16 GB de memória disponíve
 docker compose up -d
 ```
 
-A IDE fica em `http://localhost:8080` e o Grafana em `http://localhost:3000`. Um MinIO faz o papel do S3 no E8. No terminal da IDE:
+A IDE fica em `http://localhost:8080` e o Grafana em `http://localhost:3000`. Localmente não há S3: o E8 compara só Parquet e CSV. No terminal da IDE:
 
 ```sh
 bench ping
