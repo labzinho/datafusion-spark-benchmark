@@ -5,7 +5,7 @@ Github: [infobarbosa](https://github.com/infobarbosa)
 
 > **Em construção.** O harness, os experimentos E0 a E11 e o ambiente (AWS e local) estão implementados e foram testados com o TPC-H SF1. **Falta o ensaio de ponta a ponta nas três EC2:** até lá, os blocos "Output esperado" estão vazios e o texto de "O que observar" é o que esperamos ver, a confirmar com os números do ensaio.
 >
-> **Planeje a aula pelo relógio:** a rodada de referência do E5 (TPC-H completo, 5 variantes) roda sozinha logo depois do boot e termina cerca de 1 h depois. Suba o ambiente no início da aula e chegue ao E5 depois disso.
+> **Planeje a aula pelo relógio:** a rodada de referência do E5 (TPC-H completo, 5 variantes) roda sozinha no SF10 logo depois do boot e leva de 2 a 3 h nas `r5.large` (o Spark é lento no SF10 com 2 vCPU). Os outros experimentos rodam ao vivo no SF1. Suba o ambiente **antes** da aula, ou leia o E5 numa aula seguinte.
 
 ## Objetivo
 Comparar, **nas mesmas condições e com os mesmos bytes**, o [Apache DataFusion](https://datafusion.apache.org) e o [Apache Spark](https://spark.apache.org), e descobrir com os próprios números **em que eixos cada um é a melhor escolha**.
@@ -101,7 +101,7 @@ O **Spark** distribui tarefas entre executores e, se um executor morre, **reexec
 - **O harness não pode ser o gargalo.** Os motores são bibliotecas: cada máquina tem um **agente** que mantém uma sessão viva. O tempo `exec_ms` é medido **dentro** do processo do motor; o `e2e_ms`, no hub. O E0 mede a diferença.
 - **Não meça a serialização.** Resultados grandes são executados até o fim e descartados no próprio motor (no Spark, `write.format("noop")`; no DataFusion, consumindo o *stream*), sem virar linhas Python.
 - **Aqueça a JVM, repita e relate a mediana** de cada consulta e a **média geométrica** do conjunto, nunca só a soma.
-- **Declare o cache:** com o SF10 (3,5 GB) os arquivos cabem no cache de páginas do sistema operacional; o X5 mede o cache frio.
+- **Declare a escala e o cache:** os experimentos ao vivo usam o SF1 (0,35 GB) e a rodada do E5, o SF10 (3,9 GB); nos dois casos os arquivos cabem no cache de páginas do sistema operacional, e o X5 mede o cache frio.
 - **Configuração de fábrica, desvios anunciados.** Cada desvio do padrão aparece no `bench variantes`.
 - **Desconfie do benchmark do próprio projeto:** o conjunto de consultas, o hardware e a configuração escolhem o vencedor antes da primeira medição.
 
@@ -197,7 +197,7 @@ O `bench` é um programa em Python que está em [`bench/`](bench/). Ele nunca ro
 
 ### 2.a. Os dados: TPC-H, os mesmos bytes nas duas máquinas
 
-O [TPC-H](https://www.tpc.org/tpch/) é o benchmark clássico de consultas analíticas: 8 tabelas de um atacadista (pedidos, itens, clientes, fornecedores...) e 22 consultas. O fator de escala (SF) dá o tamanho: SF1 ≈ 6 milhões de itens de pedido (`lineitem`), SF10 ≈ 60 milhões. O boot já gerou o SF1 e o SF10; para conferir:
+O [TPC-H](https://www.tpc.org/tpch/) é o benchmark clássico de consultas analíticas: 8 tabelas de um atacadista (pedidos, itens, clientes, fornecedores...) e 22 consultas. O fator de escala (SF) dá o tamanho: SF1 ≈ 6 milhões de itens de pedido (`lineitem`), SF10 ≈ 60 milhões. O boot já gerou o SF1 (usado nos experimentos ao vivo) e o SF10 (usado na rodada de referência do E5); para conferir:
 
 ```sh
 # 2.a.1
@@ -239,7 +239,7 @@ bench variantes
 |---|---|---|
 | `df` | DataFusion | nada: configuração de fábrica |
 | `df-ajustado` | DataFusion | `pushdown_filters` e `reorder_filters` ligados (filtros aplicados durante a leitura do Parquet; vêm **desligados** de fábrica) |
-| `spark` | Spark | `spark.driver.memory = 12g` (**desvio anunciado**: o padrão de 1 GB nem roda o SF10) |
+| `spark` | Spark | `spark.driver.memory = 12g` (**desvio anunciado**: o padrão de 1 GB é pequeno demais para o SF10) |
 | `spark-ajustado` | Spark | + `spark.sql.shuffle.partitions` = 2 × núcleos (em vez de 200) e broadcast até 64 MB |
 | `comet` | Spark | + Apache DataFusion Comet (operadores nativos); 6 GB de heap + 6 GB off-heap |
 
@@ -327,7 +327,7 @@ Na primeira vez, o E2 cria duas cópias do `lineitem` com o mesmo writer (mesmos
 
 ## E3. Agregação: poucos e muitos grupos
 
-**Pergunta.** Agrupar `lineitem` em 4 grupos (Q1) e em 15 milhões de grupos (`GROUP BY l_orderkey`): quem sofre mais com muitos grupos? O número de partições do *shuffle* do Spark importa?
+**Pergunta.** Agrupar `lineitem` em 4 grupos (Q1) e em 1,5 milhão de grupos (`GROUP BY l_orderkey`, no SF1): quem sofre mais com muitos grupos? O número de partições do *shuffle* do Spark importa?
 
 ```sh
 # E3.1
@@ -341,7 +341,7 @@ Output esperado:
 ```
 
 **O que observar.**
-1. Com 4 grupos a tabela hash é minúscula; com 15 milhões, ela não cabe no cache da CPU e o *shuffle* do Spark grava e relê o resultado parcial de cada partição.
+1. Com 4 grupos a tabela hash é minúscula; com 1,5 milhão, ela não cabe no cache da CPU e o *shuffle* do Spark grava e relê o resultado parcial de cada partição.
 2. **`spark-ajustado` × `spark`:** 200 partições de *shuffle* numa máquina de 2 núcleos são 200 tarefas pequenas. O AQE junta parte delas, mas não todas.
 3. `gc_ms` do Spark cresce com o número de grupos; o DataFusion não tem GC.
 
@@ -384,7 +384,7 @@ bench explain df q09 --analyze
 
 **Pergunta.** As 22 consultas, nas 5 variantes, com SF10. Qual é a média geométrica de cada uma? Onde fica o Comet? Em quais consultas a ordem se inverte?
 
-A rodada de referência rodou sozinha depois do boot (22 consultas × 5 variantes × (1 aquecimento + 3 repetições)). Para ler o resultado:
+A rodada de referência rodou sozinha depois do boot, no SF10: 22 consultas × 5 variantes × (1 aquecimento + 1 medição). Para ler o resultado:
 
 ```sh
 # E5.1
@@ -402,7 +402,7 @@ Output esperado:
 2. **`comet nativos`:** quantos operadores do plano final rodaram no Comet. Onde a conta não fecha, houve *fallback* para o Spark (para ver qual operador, `bench explain comet q<NN> --analyze`).
 3. A consulta com asterisco divergiu no `bench check` e ficou fora da média.
 
-Para rodar de novo (cerca de 1 h): `bench run e05`. Para um subconjunto: `bench run e05 --consultas 1,3,9,18 --variantes df,comet`.
+Para rodar de novo: `bench run e05` (no SF10, de 2 a 3 h; com `--sf 1`, alguns minutos). Para um subconjunto: `bench run e05 --consultas 1,3,9,18 --variantes df,comet`.
 
 **Por quê.** Tudo da Parte I ao mesmo tempo. Este é o número que os benchmarks publicados mostram; o resto do laboratório mostra o que ele esconde.
 
@@ -410,7 +410,7 @@ Para rodar de novo (cerca de 1 h): `bench run e05`. Para um subconjunto: `bench 
 
 ## E6. Dados maiores que a memória
 
-**Pergunta.** Com só **2 GB** para cada motor, três consultas que precisam de muita memória de trabalho (agregação com 15 milhões de grupos, ordenação do `lineitem` inteiro por uma coluna de texto, join grande): quem termina, quem despeja em disco, quem morre?
+**Pergunta.** Com só **2 GB** para cada motor, três consultas que precisam de muita memória de trabalho (agregação com 1,5 milhão de grupos, ordenação do `lineitem` inteiro por uma coluna de texto, join grande): quem termina, quem despeja em disco, quem morre?
 
 ```sh
 # E6.1
@@ -428,7 +428,7 @@ As variantes: `df-2g` (`FairSpillPool` de 2 GB), `spark-2g` (heap de 2 GB) e `co
 **O que observar.**
 1. `spill_gb`: os dois motores despejam em disco, mas não nas mesmas consultas.
 2. Uma linha com `terminou = não` **não é defeito do laboratório**: é o resultado. Leia a mensagem de erro: "recursos esgotados no pool de memória" (o DataFusion recusa) é diferente de "o processo morreu" (OOM).
-3. Para mais pressão, gere o SF30 (`bench gen --sf 30`, ~10 GB) e rode `bench run e06 --sf 30`.
+3. Para mais pressão, rode no SF10 (`bench run e06 --sf 10`), que já está gerado. Reserve uns 30 minutos.
 
 **Por quê.** Seção [1.4](#14-memória-e-spill).
 
