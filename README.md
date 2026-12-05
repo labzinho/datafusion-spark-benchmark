@@ -5,7 +5,7 @@ Github: [infobarbosa](https://github.com/infobarbosa)
 
 > **Em construção.** O laboratório foi ensaiado de ponta a ponta com o `launch-lab.sh` em 05/12/2026 (três `r5.large`), e as saídas esperadas deste README são as desse ensaio. Os experimentos ao vivo usam o SF1; a rodada de referência do E5, o SF10.
 >
-> **Planeje a aula pelo relógio:** a rodada de referência do E5 (TPC-H completo, 5 variantes) roda sozinha no SF10 logo depois do boot e leva de 2 a 3 h nas `r5.large` (o Spark é lento no SF10 com 2 vCPU). Os outros experimentos rodam ao vivo no SF1. Suba o ambiente **antes** da aula, ou leia o E5 numa aula seguinte.
+> **Planeje a aula pelo relógio:** a rodada de referência do E5 (TPC-H completo, 5 variantes) roda sozinha no SF10 logo depois do boot e leva cerca de 1 h 15 min nas `r5.large` (no ensaio, de 21h21 a 22h36), mais uns 15 min de boot e geração dos dados. Os outros experimentos rodam ao vivo no SF1. Suba o ambiente **antes** da aula, ou leia o E5 numa aula seguinte.
 
 ## Objetivo
 Comparar, **nas mesmas condições e com os mesmos bytes**, o [Apache DataFusion](https://datafusion.apache.org) e o [Apache Spark](https://spark.apache.org), e descobrir com os próprios números **em que eixos cada um é a melhor escolha**.
@@ -342,14 +342,30 @@ bench run e01
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E1. Partida a frio: um processo NOVO para cada medição (Rust puro, Python + Rust, Python + JVM).
+  motor       programa              total_ms  partida_ms  consulta_1_ms  consulta_5_ms  primeira_sobre_ultima
+  ----------  --------------------  --------  ----------  -------------  -------------  ---------------------
+  datafusion  datafusion-cli #1        1 061           —            209            209                      1
+  datafusion  datafusion-cli #2        1 060           —            212            207                   1.02
+  datafusion  datafusion-cli #3        1 042           —            218            199                   1.10
+  datafusion  datafusion-python #1     1 501       426.0          203.2          187.7                   1.08
+  datafusion  datafusion-python #2     1 485       430.9          200.2          188.0                   1.07
+  datafusion  datafusion-python #3     1 483       440.4          198.9          189.9                   1.05
+  spark       pyspark #1              25 176       9 145          4 906          1 192                   4.12
+  spark       pyspark #2              25 144       8 827          5 085          1 106                   4.60
+  spark       pyspark #3              24 851       8 695          4 945          1 068                   4.63
+  spark       spark-submit #1         25 033       7 084          4 806          1 218                   3.95
+  spark       spark-submit #2         26 442       7 318          5 016          1 205                   4.16
+  spark       spark-submit #3         26 057       7 170          4 944          1 348                   3.67
+
+resultados: /home/coder/bench/results/e01-20261205T223622Z.csv
 ```
 
 Cada linha é um **processo novo**: `datafusion-cli` (Rust puro), `datafusion-python`, `pyspark` (Python que sobe uma JVM) e `spark-submit`. `partida_ms` é o tempo até a sessão ficar pronta; `consulta_1_ms` e `consulta_5_ms`, a primeira e a quinta execução no mesmo processo.
 
 **O que observar.**
 1. O processo inteiro do DataFusion termina antes de a JVM do Spark ficar pronta.
-2. `primeira_sobre_ultima` do Spark é bem maior que a do DataFusion: a JVM interpreta o bytecode, o JIT compila os trechos quentes e o *whole-stage codegen* gera e compila código a cada consulta nova.
+2. `primeira_sobre_ultima`: no Spark, a 1ª execução da Q6 leva cerca de 4 vezes a 5ª (5 s × 1,2 s); no DataFusion, as cinco levam o mesmo tempo. A JVM interpreta o bytecode, o JIT compila os trechos quentes e o *whole-stage codegen* gera e compila código a cada consulta nova; o Rust já chega compilado.
 3. Compare com o E0: com a sessão **viva**, o custo de partida some. É por isso que serviços que respondem consultas curtas mantêm a sessão aberta (e por que o harness faz isso).
 
 **Por quê.** Seção [1.2](#12-modelo-de-execução): AOT (Rust) × JIT (JVM).
@@ -518,15 +534,51 @@ bench run e05 --relatorio
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E5. TPC-H completo: 22 consultas × 5 variantes, média geométrica e razão consulta a consulta.
+  df: e05-20261205T212058Z.csv
+  df-ajustado: e05-20261205T212058Z.csv
+  spark: e05-20261205T212058Z.csv
+  spark-ajustado: e05-20261205T212058Z.csv
+  comet: e05-20261205T212058Z.csv
+  consulta    df ms   df-ajustado ms  spark ms  spark-ajustado ms  comet ms  spark ÷ df  spark ÷ df-ajustado  spark ÷ spark-ajustado  spark ÷ comet  comet nativos
+  ----------  ------  --------------  --------  -----------------  --------  ----------  -------------------  ----------------------  -------------  -------------
+  q01          6 015           6 184   106 170            107 675    15 222       17.65                17.17                   0.986           6.97  17/23
+  q02          868.7           1 255    13 606             10 295     6 081       15.66                10.84                    1.32           2.24  107/128
+  q03          2 788           3 751    41 255             29 996    15 900       14.80                11.00                    1.38           2.59  46/57
+  q04          1 506           3 012    28 720             27 958     8 727       19.07                 9.53                    1.03           3.29  35/45
+  q05          3 843           5 715    61 026             49 711    25 111       15.88                10.68                    1.23           2.43  81/98
+  q06          1 846           4 506     6 574              7 540     2 236        3.56                 1.46                   0.872           2.94  13/16
+  q07          5 355           4 374    54 722             39 145    25 046       10.22                12.51                    1.40           2.18  74/92
+  q08          4 193           5 794    23 875             22 380     8 087        5.69                 4.12                    1.07           2.95  100/120
+  q09          7 233          14 878    54 326             50 372    21 011        7.51                 3.65                    1.08           2.59  79/96
+  q10          3 512           4 482    30 580             28 834    13 220        8.71                 6.82                    1.06           2.31  58/72
+  q11          741.3           1 147     4 711              4 867     1 563        6.36                 4.11                   0.968           3.01  21/58
+  q12          2 654           4 756    18 298             19 187     8 064        6.90                 3.85                   0.954           2.27  32/43
+  q13          3 281           4 101    35 964             34 022     7 381       10.96                 8.77                    1.06           4.87  35/45
+  q14          1 786           2 097    12 091             11 965     3 619        6.77                 5.77                    1.01           3.34  29/36
+  q15          3 485           5 091    23 355             24 741     6 473        6.70                 4.59                   0.944           3.61  29/37
+  q16          604.7           821.6    10 781              5 470     3 796       17.83                13.12                    1.97           2.84  47/60
+  q17          8 101           6 414    71 318             71 252    18 058        8.80                11.12                    1.00           3.95  44/53
+  q18         18 821           6 267   104 353             98 837    29 891        5.54                16.65                    1.06           3.49  75/94
+  q19          3 092           3 497    13 409             11 553     6 154        4.34                 3.83                    1.16           2.18  28/36
+  q20          2 933           3 270    12 475             11 341     3 748        4.25                 3.82                    1.10           3.33  75/93
+  q21          8 466          13 771   121 029            111 720    78 259       14.30                 8.79                    1.08           1.55  75/89
+  q22          658.9           1 351    12 084             11 325     3 519       18.34                 8.95                    1.07           3.43  29/39
+  média geo.   2 915           3 820    26 770             24 153     9 064        9.18                 7.01                    1.11           2.95
+  média geométrica sobre 22 consultas válidas em todas as variantes
+resultados: /home/coder/bench/results/e05-relatorio-20261205T223617Z.csv
+[exited with code 0]
 ```
 
 **O que observar.**
-1. A **média geométrica** resume as 22 consultas sem deixar a mais lenta dominar a soma. Olhe também a coluna `spark ÷ ...` consulta a consulta: a razão não é a mesma em todas.
-2. **`comet nativos`:** quantos operadores do plano final rodaram no Comet. Onde a conta não fecha, houve *fallback* para o Spark (para ver qual operador, `bench explain comet q<NN> --analyze`).
-3. A consulta com asterisco divergiu no `bench check` e ficou fora da média.
+1. A **média geométrica** resume as 22 consultas sem deixar a mais lenta dominar a soma. No ensaio: DataFusion 2,9 s, Comet 9,1 s, Spark 26,8 s. O Spark é 9 vezes mais lento que o DataFusion e 3 vezes mais lento que o Comet nessa máquina de 2 vCPU. Olhe também a coluna `spark ÷ ...` consulta a consulta: a razão vai de 3,6 (Q6) a 19 (Q4).
+2. **`df-ajustado` × `df`:** o `pushdown_filters` piora a maioria das consultas (média geométrica de 2,9 s para 3,8 s), mas derruba a Q18 de 18,8 s para 6,3 s. Uma configuração não é "boa" ou "ruim": depende da consulta.
+3. **`spark-ajustado` × `spark`:** só 1,1 vez mais rápido. Com o AQE, o ajuste das partições de *shuffle* deixou de ser decisivo.
+4. **`comet nativos`:** quantos operadores do plano final rodaram no Comet. Onde a conta não fecha, houve *fallback* para o Spark (para ver qual operador, `bench explain comet q<NN> --analyze`).
+5. Uma consulta com asterisco divergiu no `bench check` e ficaria fora da média (no ensaio, nenhuma divergiu).
+6. Lembre que o Spark tem 12 GB de heap numa máquina de 16 GB: sobra pouco cache de páginas para os 3,9 GB do SF10, que o DataFusion mantém inteiros em memória. Isso pode explicar parte da diferença; outra parte, medida no E3, vem da aritmética de decimais.
 
-Para rodar de novo: `bench run e05` (no SF10, de 2 a 3 h; com `--sf 1`, alguns minutos). Para um subconjunto: `bench run e05 --consultas 1,3,9,18 --variantes df,comet`.
+Para rodar de novo: `bench run e05 --reps 1 --warmup 1` (no SF10, cerca de 1 h 15 min; com `--sf 1`, alguns minutos). Para um subconjunto: `bench run e05 --consultas 1,3,9,18 --variantes df,comet`.
 
 **Por quê.** Tudo da Parte I ao mesmo tempo. Este é o número que os benchmarks publicados mostram; o resto do laboratório mostra o que ele esconde.
 
