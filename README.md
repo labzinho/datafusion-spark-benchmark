@@ -799,7 +799,7 @@ X3. Rust puro × bindings Python: datafusion-cli × datafusion-python, com as me
 resultados: /home/coder/bench/results/x3-20261205T211546Z.csv
 ```
 
-Com a mesma versão do DataFusion, o `datafusion-python` não perde para o `datafusion-cli` no SF10: o trabalho pesado roda em Rust nos dois, e o Python só monta o plano e recebe os lotes. A diferença que aparece é do próprio `datafusion-cli`, que formata e imprime o resultado.
+Com a mesma versão do DataFusion, o `datafusion-python` não perde para o `datafusion-cli` no SF10 (fica até 12 % à frente): o trabalho pesado roda em Rust nos dois, e o Python só monta o plano e recebe os lotes. As configurações de fábrica dos dois programas não são idênticas; para investigar a diferença, compare `SHOW ALL` no `datafusion-cli` com `information_schema.df_settings` no Python.
 
 ```sh
 # X5.1
