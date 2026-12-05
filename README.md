@@ -3,7 +3,7 @@ Author: Prof. Barbosa<br>
 Contact: infobarbosa@gmail.com<br>
 Github: [infobarbosa](https://github.com/infobarbosa)
 
-> **Em construção.** O harness, os experimentos E0 a E11 e o ambiente (AWS e local) estão implementados e foram testados com o TPC-H SF1. **Falta o ensaio de ponta a ponta nas três EC2:** até lá, os blocos "Output esperado" estão vazios e o texto de "O que observar" é o que esperamos ver, a confirmar com os números do ensaio.
+> **Em construção.** O laboratório foi ensaiado de ponta a ponta com o `launch-lab.sh` em 05/12/2026 (três `r5.large`), e as saídas esperadas deste README são as desse ensaio. Os experimentos ao vivo usam o SF1; a rodada de referência do E5, o SF10.
 >
 > **Planeje a aula pelo relógio:** a rodada de referência do E5 (TPC-H completo, 5 variantes) roda sozinha no SF10 logo depois do boot e leva de 2 a 3 h nas `r5.large` (o Spark é lento no SF10 com 2 vCPU). Os outros experimentos rodam ao vivo no SF1. Suba o ambiente **antes** da aula, ou leia o E5 numa aula seguinte.
 
@@ -162,7 +162,8 @@ bench ping
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+datafusion: 55.0.0 variante=df núcleos=2 rss=0.25 GB
+spark: 4.2.1 variante=spark núcleos=2 rss=2.39 GB
 ```
 
 ### Retomando o laboratório
@@ -207,7 +208,17 @@ bench gen --sf 10
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+  arquivo           MB     sha256 (datafusion)  sha256 (spark)  iguais
+  ----------------  -----  -------------------  --------------  ------
+  customer.parquet  138.7  474e502ea533         474e502ea533    sim
+  lineitem.parquet  2 547  6fdd80bffcae         6fdd80bffcae    sim
+  nation.parquet    0.003  416c955d0933         416c955d0933    sim
+  orders.parquet    677.1  b2a317c8a931         b2a317c8a931    sim
+  part.parquet      68.99  16222aab5cf6         16222aab5cf6    sim
+  partsupp.parquet  474.8  003ec09483cc         003ec09483cc    sim
+  region.parquet    0.002  c8a743648566         c8a743648566    sim
+  supplier.parquet   8.97  dd6e0cd91c55         dd6e0cd91c55    sim
+  os dois motores vão ler EXATAMENTE os mesmos bytes
 ```
 
 **O que observar.** A coluna `iguais`: os dois motores leem **exatamente os mesmos arquivos**. O `tpchgen-cli` é determinístico: mesma versão e mesmo fator de escala produzem os mesmos bytes, então cada máquina gera os seus no disco local (gp3 idêntico) e nenhum motor lê pela rede.
@@ -222,7 +233,34 @@ bench check --sf 1
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+  consulta  linhas  df   spark  comet  override spark
+  --------  ------  ---  -----  -----  --------------
+  q01            4  ref  ok     ok
+  q02          100  ref  ok     ok
+  q03           10  ref  ok     ok
+  q04            5  ref  ok     ok
+  q05            5  ref  ok     ok
+  q06            1  ref  ok     ok
+  q07            4  ref  ok     ok
+  q08            2  ref  ok     ok
+  q09          175  ref  ok     ok
+  q10           20  ref  ok     ok
+  q11         1048  ref  ok     ok
+  q12            2  ref  ok     ok
+  q13           42  ref  ok     ok
+  q14            1  ref  ok     ok
+  q15            1  ref  ok     ok
+  q16       18 314  ref  ok     ok
+  q17            1  ref  ok     ok
+  q18           57  ref  ok     ok
+  q19            1  ref  ok     ok
+  q20          186  ref  ok     ok
+  q21          100  ref  ok     ok
+  q22            7  ref  ok     ok
+
+  as 22 consultas devolvem a mesma resposta em df, spark, comet
+
+resultados: /home/coder/bench/results/check-20261205T201136Z.csv
 ```
 
 O `bench check` roda as 22 consultas no modo `resultado`, ordena as linhas e compara os números com tolerância de 0,01. As consultas estão em [`sql/tpch/`](sql/tpch/), com **o mesmo texto nos dois motores**; se um dia o dialeto obrigar, a versão do Spark fica em `sql/spark/` com um comentário, e a coluna `override spark` mostra isso.
@@ -261,13 +299,22 @@ bench run e00
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E0. O harness é gargalo? SELECT 1, count(*) só com metadados e o custo do caminho hub → agente → motor.
+  variante  consulta        exec_ms  e2e_ms  harness_ms  bytes_lidos
+  --------  --------------  -------  ------  ----------  -----------
+  df        select_1          0.534    2.38        1.85            0
+  df        count_lineitem    0.878    2.72        1.84            0
+  spark     select_1          117.0   264.7       147.7       32 524
+  spark     count_lineitem    208.3   281.1       72.80      266 592
+
+resultados: /home/coder/bench/results/e00-20261205T201506Z.csv
 ```
 
 **O que observar.**
 1. `harness_ms` (a diferença entre `e2e_ms` e `exec_ms`) fica em poucos milissegundos no DataFusion: o caminho do harness não pesa nas consultas de centenas de ms.
-2. No Spark, até `SELECT 1` custa dezenas de ms dentro do motor: planejar, gerar código e agendar um job tem um custo fixo que o DataFusion não tem.
+2. No Spark, até `SELECT 1` custa cerca de 100 ms dentro do motor: planejar, gerar código e agendar um job tem um custo fixo que o DataFusion não tem.
 3. `count(*)` lê quase nada (`bytes_lidos`): o número de linhas está nos metadados do Parquet.
+4. No Spark, `harness_ms` também é maior (de 70 a 150 ms). Fora do `exec_ms` ficam as chamadas do Python para a JVM (Py4J) que o processo do motor faz antes e depois de cada consulta, como a leitura do tempo de GC. Nas consultas do TPC-H, de segundos, isso pesa pouco; no E7, que mede de ponta a ponta consultas de centenas de ms, pesa contra o Spark e o Comet.
 
 **Por quê.** Seção [1.7](#17-como-fazer-um-benchmark-honesto): o tempo que vale é o `exec_ms`, medido dentro do processo do motor.
 
@@ -311,7 +358,29 @@ bench run e02
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E2. Varredura e filtro: Q6 e Q1, filtro aplicado na leitura (pushdown) e dado ordenado × desordenado.
+    lineitem_desord: 159 MB, sha256 IGUAL nas duas máquinas
+    lineitem_ord: 151 MB, sha256 IGUAL nas duas máquinas
+  variante     consulta        exec_ms  cpu_pct  mb_lidos  rss_pico_gb  erro
+  -----------  --------------  -------  -------  --------  -----------  ----
+  df           q6                191.4    96.66     58.40        0.270
+  df           q1                614.3    97.67     63.84        0.264
+  df           q6 desordenado    208.6    98.26     37.07        0.341
+  df           q6 ordenado       34.12    58.62      4.77        0.345
+  df-ajustado  q6                454.1    94.68     58.40        0.246
+  df-ajustado  q1                622.5    97.19     63.84        0.244
+  df-ajustado  q6 desordenado    505.9    95.87     37.07        0.321
+  df-ajustado  q6 ordenado       83.06    54.18      4.77        0.318
+  spark        q6                1 439    102.5     82.98        0.842
+  spark        q1               11 484    98.74     74.76         2.39
+  spark        q6 desordenado    725.7    102.7     39.80         2.43
+  spark        q6 ordenado       386.0    114.0      5.75         2.43
+  comet        q6                548.8    116.6     59.48        0.753
+  comet        q1                2 002    101.9     65.11        0.800
+  comet        q6 desordenado    566.9    112.0     38.16        0.816
+  comet        q6 ordenado       313.6    121.2      5.85        0.864
+
+resultados: /home/coder/bench/results/e02-20261205T210502Z.csv
 ```
 
 Na primeira vez, o E2 cria duas cópias do `lineitem` com o mesmo writer (mesmos row groups e compressão): `lineitem_desord`, na ordem original, e `lineitem_ord`, ordenada por `l_shipdate`. O sha256 das duas é conferido nas duas máquinas.
@@ -337,13 +406,34 @@ bench run e03
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E3. Agregação: 4 grupos × milhões de grupos (tabela hash, shuffle e o número de partições).
+  variante        consulta             exec_ms  cpu_pct  rss_pico_gb  gc_ms  erro
+  --------------  -------------------  -------  -------  -----------  -----  ----
+  df              poucos_grupos          448.1    95.96        0.259      —
+  df              um_grupo_por_pedido    444.4    97.88        0.452      —
+  df              peca_fornecedor        556.7    97.90        0.376      —
+  df              pedidos_distintos      182.6    98.59        0.362      —
+  spark           poucos_grupos          7 015    99.14         2.13     83
+  spark           um_grupo_por_pedido    5 659    99.30         2.15     50
+  spark           peca_fornecedor        5 282    98.17         2.16     25
+  spark           pedidos_distintos      2 335    100.6         2.16      0
+  spark-ajustado  poucos_grupos          7 233    99.54         2.00     99
+  spark-ajustado  um_grupo_por_pedido    5 508    99.32         2.02     51
+  spark-ajustado  peca_fornecedor        5 150    100.1         2.02     29
+  spark-ajustado  pedidos_distintos      2 496    99.74         2.04      0
+  comet           poucos_grupos          1 355    104.1        0.749      0
+  comet           um_grupo_por_pedido    1 789    100.4         1.17     39
+  comet           peca_fornecedor        1 818    100.6         1.30     12
+  comet           pedidos_distintos      569.5    104.5         1.32      7
+
+resultados: /home/coder/bench/results/e03-20261205T204640Z.csv
 ```
 
 **O que observar.**
-1. Com 4 grupos a tabela hash é minúscula; com 1,5 milhão, ela não cabe no cache da CPU e o *shuffle* do Spark grava e relê o resultado parcial de cada partição.
-2. **`spark-ajustado` × `spark`:** 200 partições de *shuffle* numa máquina de 2 núcleos são 200 tarefas pequenas. O AQE junta parte delas, mas não todas.
-3. `gc_ms` do Spark cresce com o número de grupos; o DataFusion não tem GC.
+1. **No Spark, a consulta com 4 grupos é a mais lenta.** Não é o agrupamento: é a aritmética. A Q1 soma produtos de `decimal(15,2)`, e o resultado passa de 18 dígitos de precisão; a partir daí o Spark sai do caminho rápido (inteiros de 64 bits) e passa a calcular com objetos `BigDecimal`. A mesma Q1 com as colunas convertidas para `double` roda cerca de 4,5 vezes mais rápido no Spark. O DataFusion e o Comet calculam decimais em inteiros de 128 bits, em lote.
+2. Com 1,5 milhão de grupos, a tabela hash não cabe no cache da CPU e o *shuffle* do Spark grava e relê o resultado parcial de cada partição.
+3. **`spark-ajustado` × `spark`:** quase nenhuma diferença no SF1. As 200 partições de *shuffle* viram tarefas minúsculas, mas o AQE já junta as partições pequenas depois do *shuffle*: o ajuste manual que era obrigatório antes do AQE perdeu importância.
+4. `gc_ms`: o Spark gasta dezenas de ms por consulta em coleta de lixo; o DataFusion não tem GC.
 
 **Por quê.** Seção [1.2](#12-modelo-de-execução) e [1.4](#14-memória-e-spill).
 
@@ -361,7 +451,31 @@ bench run e04
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E4. Joins e otimizador: Q3, Q5, Q9, Q18 e um join com estimativa errada (onde o AQE do Spark pode vencer).
+  variante       consulta           exec_ms  cpu_pct  rss_pico_gb  erro
+  -------------  -----------------  -------  -------  -----------  ----
+  df             q3                   294.3    91.73        0.353
+  df             q5                   393.5    94.03        0.361
+  df             q9                   554.0    94.76        0.477
+  df             q18                  909.8    96.18        0.700
+  df             estimativa_errada    390.4    92.21        0.485
+  spark          q3                   4 646    99.54         2.28
+  spark          q5                   6 674    99.19         2.53
+  spark          q9                   6 450    99.22         2.57
+  spark          q18                 11 254    98.50         3.35
+  spark          estimativa_errada    5 947    99.37         3.41
+  spark-sem-aqe  q3                   8 329    101.8         1.74
+  spark-sem-aqe  q5                  12 642    99.00         2.44
+  spark-sem-aqe  q9                  20 757    98.19         2.67
+  spark-sem-aqe  q18                 11 037    99.89         2.61
+  spark-sem-aqe  estimativa_errada    9 154    95.70         2.63
+  comet          q3                   2 432    101.8         1.19
+  comet          q5                   3 066    100.5         1.73
+  comet          q9                   2 707    101.0         2.16
+  comet          q18                  3 733    100.7         2.52
+  comet          estimativa_errada    1 831    100.5         2.19
+
+resultados: /home/coder/bench/results/e04-20261205T205102Z.csv
 ```
 
 Para ver os planos:
@@ -420,15 +534,30 @@ bench run e06
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E6. Dados maiores que a memória: 2 GB para cada motor, spill para disco, e quem não termina.
+    ERRO: DataFusion error: Resources exhausted: Failed to allocate additional 337.0 MB for SortPreservingMergeExec[0] with 0.0 B already allocated for this res
+  variante  consulta             terminou  exec_ms  spill_gb  rss_pico_gb  gc_ms  erro
+  --------  -------------------  --------  -------  --------  -----------  -----  ------------------------------------------------------------------------------------------------------------------------------------------------------
+  df-2g     um_grupo_por_pedido  sim         494.7         0        0.470      —
+  df-2g     ordena_tudo          não                                 1.04         DataFusion error: Resources exhausted: Failed to allocate additional 337.0 MB for SortPreservingMergeExec[0] with 0.0 B already allocated for this res
+  df-2g     join_grande          sim         497.1         0        0.960      —
+  spark-2g  um_grupo_por_pedido  sim        12 781         0         1.36    413
+  spark-2g  ordena_tudo          sim        22 112         0         1.54    539
+  spark-2g  join_grande          sim        10 876         0         2.05    227
+  comet-2g  um_grupo_por_pedido  sim         5 106         0        0.898    162
+  comet-2g  ordena_tudo          sim        10 034         0         1.58    221
+  comet-2g  join_grande          sim         3 629         0         1.63      0
+
+resultados: /home/coder/bench/results/e06-20261205T210102Z.csv
 ```
 
 As variantes: `df-2g` (`FairSpillPool` de 2 GB), `spark-2g` (heap de 2 GB) e `comet-2g` (1 GB de heap + 1 GB off-heap). Deixe o dashboard **JVM × Rust** aberto.
 
 **O que observar.**
-1. `spill_gb`: os dois motores despejam em disco, mas não nas mesmas consultas.
-2. Uma linha com `terminou = não` **não é defeito do laboratório**: é o resultado. Leia a mensagem de erro: "recursos esgotados no pool de memória" (o DataFusion recusa) é diferente de "o processo morreu" (OOM).
-3. Para mais pressão, rode no SF10 (`bench run e06 --sf 10`), que já está gerado. Reserve uns 30 minutos.
+1. **O DataFusion não termina a ordenação** do `lineitem` inteiro: o `SortPreservingMergeExec`, que junta as partes ordenadas, pede mais memória do que o pool de 2 GB deixa e devolve `Resources exhausted`. O Spark e o Comet terminam as três consultas.
+2. Uma linha com `terminou = não` **não é defeito do laboratório**: é o resultado. "Recursos esgotados no pool de memória" (o DataFusion recusa e o processo continua vivo) é diferente de "o processo morreu" (OOM).
+3. No SF1, ninguém despeja em disco (`spill_gb` = 0): 2 GB bastam para o Spark e o Comet. A ordenação falha no DataFusion antes de chegar a despejar.
+4. Para mais pressão, rode no SF10 (`bench run e06 --sf 10`), que já está gerado. Reserve uns 30 minutos.
 
 **Por quê.** Seção [1.4](#14-memória-e-spill).
 
@@ -446,7 +575,20 @@ bench run e07
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E7. Consultas curtas com 1, 4 e 16 usuários simultâneos: p50, p95, p99 e vazão.
+  variante  concorrência  consultas_s  p50_ms  p95_ms  p99_ms  erros
+  --------  ------------  -----------  ------  ------  ------  -----
+  df        1 usuários          12.77   57.56   167.1   173.3      0
+  df        4 usuários          14.47   198.5   672.9   905.5      0
+  df        16 usuários         15.33   800.9   2 548   2 853      0
+  spark     1 usuários           1.77   438.3   1 270   1 606      0
+  spark     4 usuários           2.33   1 715   2 918   3 193      0
+  spark     16 usuários          2.70   5 948  11 210  11 469      0
+  comet     1 usuários           3.07   284.6   622.5   927.5      0
+  comet     4 usuários           4.87   828.2   1 366   1 501      0
+  comet     16 usuários          6.13   2 321   4 791   4 891      0
+
+resultados: /home/coder/bench/results/e07-20261205T202404Z.csv
 ```
 
 **O que observar.**
@@ -470,7 +612,23 @@ bench run e08
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E8. Formato e lugar do dado: Parquet em disco local, CSV em disco local e Parquet no S3.
+  variante  consulta e fonte  exec_ms  cpu_pct  mb_lidos  erro
+  --------  ----------------  -------  -------  --------  ----
+  df        q1 parquet          616.1    95.77     63.84
+  df        q6 parquet          193.0    95.87     58.40
+  df        q1 csv              2 918    99.05     765.9
+  df        q6 csv              2 362    98.86     765.9
+  df        q1 s3               1 518    40.84         0
+  df        q6 s3               1 117    23.27     0.000
+  spark     q1 parquet         11 674    99.11     74.76
+  spark     q6 parquet          1 307    102.5     82.99
+  spark     q1 csv             16 929    97.08     766.5
+  spark     q6 csv              9 783    96.96     766.3
+  spark     q1 s3              13 056    91.95     79.27
+  spark     q6 s3               1 395    102.9     0.058
+
+resultados: /home/coder/bench/results/e08-20261205T203653Z.csv
 ```
 
 Na primeira vez, o E8 gera o CSV do SF1 nas duas máquinas e envia o Parquet do SF1 para o bucket da sessão. O Spark lê `s3a://` com o conector `hadoop-aws` (baixado do Maven Central quando a variante sobe); o DataFusion lê `s3://` com o `object_store` (Rust).
@@ -478,6 +636,7 @@ Na primeira vez, o E8 gera o CSV do SF1 nas duas máquinas e envia o Parquet do 
 **O que observar.**
 1. CSV custa caro nos dois: é preciso ler o arquivo inteiro e converter texto em número, e o Spark ainda lê uma vez a mais para inferir o schema.
 2. No S3, cada leitura é uma requisição HTTP: o que conta é quantas requisições e quantos bytes. O Parquet permite ler só as colunas e os row groups necessários.
+3. `mb_lidos` conta só o que o processo lê do disco (ou do cache de páginas); o que chega pela rede, do S3, não entra. Por isso a linha `s3` mostra quase zero.
 
 ---
 
@@ -493,7 +652,20 @@ bench run e09
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E9. UDF em Python: função nativa × UDF linha a linha × UDF vetorizada (Arrow), nos dois motores.
+  variante  função          exec_ms  vezes_a_nativa  cpu_pct  rss_pico_gb  erro
+  --------  --------------  -------  --------------  -------  -----------  ----
+  df        nativa            246.3               1    97.46        0.310
+  df        udf_linha         3 822           15.52    55.47        0.294
+  df        udf_vetorizada    447.3            1.82    92.78        0.300
+  spark     nativa            2 428               1    101.3         1.65
+  spark     udf_linha        16 200            6.67    98.46         1.84
+  spark     udf_vetorizada    7 203            2.97    99.27         1.99
+  comet     nativa            2 235               1    102.0         1.53
+  comet     udf_linha        16 033            7.17    97.92         1.84
+  comet     udf_vetorizada    6 048            2.71    99.04         2.04
+
+resultados: /home/coder/bench/results/e09-20261205T202929Z.csv
 ```
 
 As UDFs estão em [`ambiente/motor/motor.py`](ambiente/motor/motor.py): no Spark, `@udf` e `@pandas_udf`; no DataFusion, `udf()` recebendo arrays Arrow (a versão "linha a linha" faz um laço em Python sobre os valores).
@@ -517,7 +689,26 @@ bench run e10
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E10. Mesma SQL, mesma resposta? Casos de borda nos dois motores (e no Comet).
+  caso               df                                                                  spark                                                               comet                                                               iguais?
+  -----------------  ------------------------------------------------------------------  ------------------------------------------------------------------  ------------------------------------------------------------------  -------
+  divisao_por_zero   ERRO: DataFusion error: Arrow error: Divide by zero error           ERRO: [DIVIDE_BY_ZERO] Division by zero. Use `try_divide` to toler  ERRO: [DIVIDE_BY_ZERO] Division by zero. Use `try_divide` to toler  NÃO
+  divisao_inteira                                                                     3                                                                 3.5                                                                 3.5  NÃO
+  overflow_inteiro                                                          -2147483648  ERRO: [ARITHMETIC_OVERFLOW] overflow. Use 'try_add' to tolerate ov  ERRO: [ARITHMETIC_OVERFLOW] overflow. Use 'try_add' to tolerate ov  NÃO
+  texto_para_numero  ERRO: DataFusion error: Optimizer rule 'simplify_expressions' fail  ERRO: [CAST_INVALID_INPUT] The value '12a' of the type "STRING" ca  ERRO: [CAST_INVALID_INPUT] The value '12a' of the type "STRING" ca  NÃO
+  media_de_decimal                                                             1.666666                                                            1.666667                                                            1.666667  NÃO
+  nan_e_maximo       NaN                                                                 NaN                                                                 NaN                                                                 sim
+  nan_igual_nan      True                                                                True                                                                True                                                                sim
+  fim_do_mes                                                                 2024-02-29                                                          2024-02-29                                                          2024-02-29  sim
+  data_invalida      ERRO: DataFusion error: Optimizer rule 'simplify_expressions' fail  ERRO: [CAST_INVALID_INPUT] The value '2024-02-30' of the type "STR  ERRO: [CAST_INVALID_INPUT] The value '2024-02-30' of the type "STR  NÃO
+  modulo_negativo                                                                    -1                                                                  -1                                                                  -1  sim
+  not_in_com_nulo                                                                     0                                                                   0                                                                   0  sim
+  arredonda_meio     3.0, 3.0                                                            3.0, 3.0                                                            3.0, 3.0                                                            sim
+  concat_com_nulo    ab                                                                  None                                                                None                                                                NÃO
+
+  bench check SF1: nenhuma consulta do TPC-H divergiu
+
+resultados: /home/coder/bench/results/e10-20261205T203402Z.csv
 ```
 
 **O que observar.**
@@ -539,7 +730,16 @@ bench run e11
 
 Output esperado:
 ```
-(será preenchido com o ensaio nas EC2)
+E11 (demonstração). Falha no meio da consulta: o Spark reexecuta as tarefas perdidas; o DataFusion perde a consulta.
+    spark://127.0.0.1:7077 com 2 workers de 1 núcleo e 6g
+  variante       cenário                  terminou  exec_ms  erro
+  -------------  -----------------------  --------  -------  ---------------------------------------------
+  spark-cluster  q9 sem falha             sim        14 175
+  spark-cluster  q9 com 1 executor morto  sim        21 976
+  df             q9 sem falha             sim         492.3
+  df             q9 com o processo morto  não             —  Remote end closed connection without response
+
+resultados: /home/coder/bench/results/e11-20261205T203451Z.csv
 ```
 
 O E11 sobe um **Spark standalone** na máquina do Spark (1 master, 2 workers de 1 núcleo), roda a Q9 uma vez sem falha e outra matando um executor no meio. Depois faz o mesmo com o DataFusion, matando o processo do motor. No fim, as duas máquinas voltam ao normal.
