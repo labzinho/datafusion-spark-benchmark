@@ -1,0 +1,119 @@
+# Execução local (Apêndice do README). Os números NÃO são comparáveis aos da EC2:
+# aqui os dois motores, o hub e o monitoramento dividem a mesma máquina.
+#   docker compose up -d              IDE em http://localhost:8080, Grafana em http://localhost:3000
+#   docker compose down -v            remove tudo, inclusive os dados gerados
+# A imagem só tem as ferramentas; o código do laboratório é montado a partir desta pasta.
+
+x-imagem: &imagem ghcr.io/labzinho/datafusion-spark-benchmark-lab-docker-image:${IMAGE_TAG:-latest}
+
+x-s3: &s3
+  BUCKET: bench
+  S3_ENDPOINT: http://minio:9000
+  AWS_ACCESS_KEY_ID: bench
+  AWS_SECRET_ACCESS_KEY: bench-bench
+  AWS_REGION: us-east-1
+
+x-motor: &motor
+  image: *imagem
+  privileged: true            # bench dropcache escreve em /proc/sys/vm/drop_caches (X5)
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "curl", "-sf", "http://localhost:7000/status"]
+    interval: 5s
+    retries: 60
+
+services:
+  motor-datafusion:
+    <<: *motor
+    container_name: bench-motor-datafusion
+    environment:
+      <<: *s3
+      PAPEL: motor
+      MOTOR: datafusion
+    volumes:
+      - .:/opt/bench:ro
+      - dados-datafusion:/dados
+      - controle-datafusion:/controle
+
+  motor-spark:
+    <<: *motor
+    container_name: bench-motor-spark
+    environment:
+      <<: *s3
+      PAPEL: motor
+      MOTOR: spark
+    volumes:
+      - .:/opt/bench:ro
+      - dados-spark:/dados
+      - controle-spark:/controle
+
+  hub:
+    container_name: bench-hub
+    image: *imagem
+    environment:
+      <<: *s3
+      PAPEL: hub
+      DATAFUSION_HOST: motor-datafusion
+      SPARK_HOST: motor-spark
+      # local: um node_exporter só (as duas "máquinas" são este computador)
+      DATAFUSION_NODE: http://node-exporter:9100/metrics
+      SPARK_NODE: http://node-exporter:9100/metrics
+      PYTHONDONTWRITEBYTECODE: "1"
+    ports: ["8080:8080"]
+    volumes:
+      - ./bench:/home/coder/bench/bench
+      - ./sql:/home/coder/bench/sql
+      - ./caderno:/home/coder/bench/caderno
+      - ./casos:/home/coder/bench/casos
+      - ./results:/home/coder/bench/results
+      - ./README.md:/home/coder/bench/README.md:ro
+    depends_on:
+      motor-datafusion: { condition: service_healthy }
+      motor-spark: { condition: service_healthy }
+
+  minio:  # faz o papel do S3 no E8
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: bench
+      MINIO_ROOT_PASSWORD: bench-bench
+    volumes:
+      - minio:/data
+
+  minio-bucket:
+    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
+    entrypoint: ["/bin/sh", "-c", "until mc alias set m http://minio:9000 bench bench-bench; do sleep 1; done && mc mb -p m/bench"]
+    depends_on: [minio]
+    restart: "no"
+
+  node-exporter:
+    image: prom/node-exporter:v1.10.2
+    command: ["--path.procfs=/host/proc", "--path.sysfs=/host/sys", "--path.rootfs=/host/root"]
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    volumes:
+      - ./ambiente/config/prometheus/prometheus-local.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:13.0
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/recursos.json
+      PROMETHEUS_URL: http://prometheus:9090
+    volumes:
+      - ./ambiente/config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./ambiente/config/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
+volumes:
+  dados-datafusion:
+  dados-spark:
+  controle-datafusion:
+  controle-spark:
+  minio:

@@ -1,0 +1,16 @@
+# Execução local (docker compose): um node_exporter só, porque as duas "máquinas" são o mesmo computador
+global:
+  scrape_interval: 2s
+  evaluation_interval: 2s
+scrape_configs:
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels: { maquina: local }
+  - job_name: motor
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["motor-datafusion:7000"]
+        labels: { maquina: datafusion }
+      - targets: ["motor-spark:7000"]
+        labels: { maquina: spark }

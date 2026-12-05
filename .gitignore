@@ -1,0 +1,6 @@
+data/
+results/
+.venv/
+__pycache__/
+ambiente/config/prometheus/prometheus.yml
+diagramas/gerador/node_modules/
