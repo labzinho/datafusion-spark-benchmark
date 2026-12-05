@@ -12,7 +12,7 @@ PROGRAMAS = [("datafusion", "datafusion-cli"), ("datafusion", "datafusion-python
 def run(a):
     res = Results("e01")
     sf = a.sf or 1
-    n = (consultas.lista(a.consultas) or [6])[0]
+    n = consultas.lista(a.consultas)[0] if a.consultas else 6  # padrão: Q6
     reps = 5
     for motor, prog in PROGRAMAS:
         ag = Agente(motor)
