@@ -251,7 +251,7 @@ docker run -d --name hub --restart unless-stopped --network bench -p 8080:8080 -
   docker exec -u coder hub bench check --sf 1
   docker exec -u coder hub bench gen --sf 10
   ${SEM_RODADA:+exit 0}
-  docker exec -u coder hub bench run e05 > /var/log/bench-e05.log 2>&1
+  docker exec -u coder hub bench run e05 --reps 1 --warmup 1 > /var/log/bench-e05.log 2>&1
 ) > /var/log/bench-boot.log 2>&1 &
 "
 HUB_ID=$(lanca hub "${HUB_UD}")

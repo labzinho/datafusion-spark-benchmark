@@ -23,7 +23,7 @@ def _usuario(ag, qs, sf, fim, lat, erros, seed):
 
 def run(a):
     res = Results("e07")
-    sf = a.sf or 10
+    sf = a.sf or 1
     qs = consultas.arquivo("extra/e07.sql")
     for v in variantes.lista(a.variantes) or ["df", "spark", "comet"]:
         ag = prepara(v)

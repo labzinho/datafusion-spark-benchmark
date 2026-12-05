@@ -6,7 +6,7 @@ from .comum import mede, prepara
 
 def run(a):
     res = Results("e04")
-    sf = a.sf or 10
+    sf = a.sf or 1
     casos = {f"q{n}": {"datafusion": consultas.tpch(n), "spark": consultas.tpch(n, "spark")}
              for n in (consultas.lista(a.consultas) if a.consultas else [3, 5, 9, 18])}
     casos.update(consultas.arquivo("extra/e04.sql"))

@@ -6,7 +6,7 @@ from .comum import mede, prepara
 
 def run(a):
     res = Results("e03")
-    sf = a.sf or 10
+    sf = a.sf or 1
     qs = consultas.arquivo("extra/e03.sql")
     for v in variantes.lista(a.variantes) or ["df", "spark", "spark-ajustado", "comet"]:
         ag = prepara(v)

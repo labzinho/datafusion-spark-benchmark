@@ -17,7 +17,7 @@ def _prepara_tabelas(sf):
 
 def run(a):
     res = Results("e02")
-    sf = a.sf or 10
+    sf = a.sf or 1
     _prepara_tabelas(sf)
     q6, q1 = consultas.tpch(6), consultas.tpch(1)
     casos = [("q6", q6), ("q1", q1), ("q6 desordenado", q6.replace("lineitem", "lineitem_desord")),

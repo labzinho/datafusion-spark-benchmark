@@ -8,7 +8,7 @@ from .comum import prepara
 
 def run(a):
     res = Results("x5")
-    sf = a.sf or 10
+    sf = a.sf or 1
     for v in variantes.lista(a.variantes) or ["df", "spark"]:
         ag = prepara(v)
         for n in consultas.lista(a.consultas) if a.consultas else [1, 6]:

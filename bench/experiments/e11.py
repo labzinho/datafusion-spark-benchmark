@@ -30,7 +30,7 @@ def _quando(a, base):
 
 def run(a):
     res = Results("e11")
-    sf = a.sf or 10
+    sf = a.sf or 1
     n = (consultas.lista(a.consultas) if a.consultas else [9])[0]
 
     sp = Agente("spark")

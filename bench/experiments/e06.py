@@ -8,7 +8,7 @@ from .comum import prepara
 
 def run(a):
     res = Results("e06")
-    sf = a.sf or 10
+    sf = a.sf or 1
     qs = consultas.arquivo("extra/e06.sql")
     for v in variantes.lista(a.variantes) or ["df-2g", "spark-2g", "comet-2g"]:
         ag = prepara(v)
