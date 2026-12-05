@@ -772,6 +772,56 @@ O E11 sobe um **Spark standalone** na máquina do Spark (1 master, 2 workers de 
 | X4 | **Versão × versão:** o mesmo TPC-H com uma versão anterior do DataFusion | a implementar |
 | X6 | **Ballista × Spark standalone:** o DataFusion distribuído | a implementar |
 
+No ensaio (`r5.large`):
+
+```sh
+# X3.1
+bench run x3
+
+```
+
+Output esperado:
+```
+X3. Rust puro × bindings Python: datafusion-cli × datafusion-python, com as mesmas consultas e a mesma versão.
+  programa           consulta  melhor_ms  pior_ms
+  -----------------  --------  ---------  -------
+  datafusion-cli     q01           6 285    6 309
+  datafusion-python  q01           6 037    6 123
+  datafusion-cli     q03           3 190    3 286
+  datafusion-python  q03           2 812    2 853
+  datafusion-cli     q06           1 947    1 977
+  datafusion-python  q06           1 830    1 855
+  datafusion-cli     q09           7 475    7 528
+  datafusion-python  q09           7 017    7 188
+  datafusion-cli     q18          19 806   21 281
+  datafusion-python  q18          18 954   19 306
+
+resultados: /home/coder/bench/results/x3-20261205T211546Z.csv
+```
+
+Com a mesma versão do DataFusion, o `datafusion-python` não perde para o `datafusion-cli` no SF10: o trabalho pesado roda em Rust nos dois, e o Python só monta o plano e recebe os lotes. A diferença que aparece é do próprio `datafusion-cli`, que formata e imprime o resultado.
+
+```sh
+# X5.1
+bench run x5
+
+```
+
+Output esperado:
+```
+X5. Cache frio × quente: a mesma consulta logo depois de esvaziar o cache de páginas e depois, com ele cheio.
+  variante  consulta  frio_ms  quente_ms  frio_sobre_quente
+  --------  --------  -------  ---------  -----------------
+  df        q01         800.0      630.8               1.27
+  df        q06         365.1      200.7               1.82
+  spark     q01        12 690     11 743               1.08
+  spark     q06         1 288      994.7               1.29
+
+resultados: /home/coder/bench/results/x5-20261205T204316Z.csv
+```
+
+O cache frio custa mais ao DataFusion (até 1,8 vez) do que ao Spark (até 1,3 vez): quando o motor gasta pouca CPU por byte, o disco passa a pesar no tempo total.
+
 ### Como o ambiente garante as condições do benchmark
 - **Uma máquina por motor**, o mesmo tipo de instância, o mesmo disco (gp3) e o mesmo sistema.
 - **Os mesmos bytes:** dados gerados localmente com a mesma versão do `tpchgen-cli`, conferidos por sha256.
