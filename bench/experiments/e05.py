@@ -19,6 +19,7 @@ def run(a):
     nomes = variantes.lista(a.variantes) or variantes.PRINCIPAIS
     qs = consultas.lista(a.consultas)
     for v in nomes:
+        res.save()  # grava a cada variante: uma rodada interrompida não perde o que já mediu
         ag = prepara(v)
         for n in qs:
             q = consultas.tpch(n, ag.motor)
