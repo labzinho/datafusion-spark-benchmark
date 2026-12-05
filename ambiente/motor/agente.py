@@ -326,6 +326,9 @@ def frio(programa, sql, sf, reps):
                os.path.join(AQUI, "frio.py"), "pyspark", str(sf), str(reps)]
     else:
         raise ValueError(f"programa desconhecido: {programa}")
+    # a sessão residente (o processo do motor) sai do caminho: senão a JVM dela (até 12 GB de heap)
+    # disputa memória e cache de páginas com o processo novo. O próximo /sql sobe a sessão de novo.
+    M.para()
     t0 = time.perf_counter()
     env = dict(os.environ, FRIO_SQL=sql)
     if programa == "spark-submit":
