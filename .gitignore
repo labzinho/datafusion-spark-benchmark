@@ -1,6 +1,10 @@
-data/
-results/
 .venv/
 __pycache__/
 ambiente/config/prometheus/prometheus.yml
+data/
+diagramas/gerador/build/
+diagramas/gerador/entrada.js
 diagramas/gerador/node_modules/
+diagramas/gerador/prev/
+results/
+diagramas/gerador/package-lock.json

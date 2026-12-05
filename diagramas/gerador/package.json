@@ -1,0 +1,16 @@
+{
+  "name": "diagramas-gerador",
+  "private": true,
+  "type": "module",
+  "description": "Gera os .excalidraw + .svg dos diagramas com a API de skeleton do Excalidraw num Chromium headless (Playwright)",
+  "scripts": {
+    "gerar": "node export-all.mjs .."
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "esbuild": "0.25.10",
+    "playwright": "^1.50.0"
+  }
+}

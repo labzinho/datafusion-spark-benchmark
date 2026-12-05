@@ -57,6 +57,8 @@ SQL → parser → plano lógico → otimizador (regras + estatísticas) → pla
 - O **Spark** é uma **plataforma de processamento distribuído** escrita em Scala, que roda na JVM. O Spark SQL usa o otimizador **Catalyst**, gera código Java em tempo de execução (*whole-stage codegen*) e distribui o trabalho em **tarefas** entre **executores**. Em `local[*]`, o driver e o executor são o mesmo processo.
 - O **DataFusion** é uma **biblioteca** de motor de consulta escrita em Rust, que usa o [Apache Arrow](https://arrow.apache.org) como formato em memória. Não é um servidor nem um cluster: você o embute numa aplicação (Rust, Python, Java via JNI) e ele usa todos os núcleos de **uma** máquina. Neste lab ele aparece por três portas: `datafusion-cli` (Rust puro), `datafusion-python` e o **Comet**.
 
+![Dois caminhos paralelos para a mesma SQL. No Spark, em laranja: Catalyst e plano lógico, regras e CBO com estatísticas, plano físico com join e shuffle, whole-stage codegen com Java gerado e JIT, e tarefas nos executores processando linha a linha em UnsafeRow; uma seta tracejada volta das tarefas para o plano físico, o AQE replanejando no meio da execução com o tamanho real de cada estágio. No DataFusion, em verde-azulado: parser e plano lógico, regras e estatísticas do Parquet, plano físico, operadores vetorizados com SIMD e sem GC, e streams de RecordBatch de 8.192 linhas em colunas Arrow; filtros dinâmicos levam o lado de construção de um join para a varredura do outro lado. Na nota: os dois seguem o mesmo trajeto; a diferença está na execução, e o plano do DataFusion é decidido antes de começar, enquanto o do Spark pode mudar no caminho.](diagramas/01a-dois-caminhos.svg)
+
 > **"Motor" e "plataforma" não são a mesma coisa.** O Spark é as duas coisas ao mesmo tempo (motor de execução + agendador distribuído + tolerância a falhas + ecossistema). O DataFusion é só o motor. O **Apache DataFusion Comet** junta os dois: mantém o Spark como plataforma e troca os operadores de execução pelos do DataFusion.
 
 ## 1.2. Modelo de execução
@@ -71,6 +73,8 @@ SQL → parser → plano lógico → otimizador (regras + estatísticas) → pla
 
 O **Comet** intercepta o plano físico do Spark e substitui cada operador que ele sabe executar (varredura de Parquet, filtro, projeção, agregação, join, ordenação, *shuffle*) por um equivalente nativo do DataFusion, passando os dados entre a JVM e o Rust em formato Arrow (Arrow C Data Interface, via JNI). Quando encontra algo que não suporta, **volta para o Spark** naquele trecho (*fallback*) e o plano mistura os dois mundos.
 
+![O plano físico do Spark sem e com o Comet. Sem o Comet, em laranja, de baixo para cima: FileScan parquet, Filter, HashAggregate parcial, Exchange de shuffle, HashAggregate final e uma Python UDF. Com o Comet, em roxo: CometScan parquet, CometFilter, CometHashAggregate, CometExchange e CometHashAggregate; a Python UDF continua em laranja, com a nota fallback: volta para o Spark, e um CometColumnarToRow converte os lotes Arrow em linhas antes dela. Na nota: os operadores Comet executam código nativo do DataFusion dentro do processo da JVM, via JNI, trocando dados em Arrow; o Spark continua sendo a plataforma, com planejamento, agendamento, shuffle e reexecução; e bench explain comet --analyze mostra onde houve fallback.](diagramas/01b-comet.svg)
+
 ## 1.3. Otimizador
 
 - **Spark:** o Catalyst aplica regras (empurrar filtros e projeções, eliminar subconsultas, reordenar joins) e, com estatísticas, escolhe a estratégia de join. O **AQE** (*Adaptive Query Execution*, ligado por padrão desde o Spark 3.2) **replaneja no meio da execução**, com o tamanho real de cada estágio: junta partições pequenas, troca um *sort-merge join* por *broadcast* e divide partições desbalanceadas.
@@ -82,6 +86,8 @@ O **Comet** intercepta o plano físico do Spark e substitui cada operador que el
 - **DataFusion:** por padrão **não há limite**: ele usa a memória que precisar, e se faltar o processo morre (OOM). Com um `MemoryPool` configurado (ex.: `FairSpillPool` de 2 GB), os operadores que sabem fazer spill (ordenação, agregação, alguns joins) despejam em disco; os que não sabem devolvem erro.
 
 ## 1.5. Escala e falhas
+
+![Dois painéis. À esquerda, o Spark: um driver com o plano, o agendador e a linhagem, e dois executores; o executor 2, com as tarefas 2, 4 e 6, morreu no meio da consulta, e o driver reexecuta essas tarefas no executor 1 a partir da linhagem: a consulta só demora mais. À direita, o DataFusion: um processo da aplicação com um SessionContext e quatro partições, uma thread do Tokio por núcleo e repartição em memória; se o processo morre, a consulta se perde e quem embutiu o motor decide tentar de novo. Na nota: o Ballista distribui o DataFusion, e o Comet herda a distribuição e a tolerância a falhas do Spark.](diagramas/01c-escala-falhas.svg)
 
 O **Spark** distribui tarefas entre executores e, se um executor morre, **reexecuta as tarefas perdidas** a partir da linhagem (o plano que produziu cada partição). O **DataFusion** é um processo só: se o processo morre, a consulta se perde e quem a embutiu decide o que fazer. Para distribuir o DataFusion existe o subprojeto [Ballista](https://datafusion.apache.org/ballista/), bem menos maduro que o Spark. O **Comet** herda a distribuição e a tolerância a falhas do Spark.
 
@@ -114,6 +120,8 @@ Abra [`caderno/previsoes.md`](caderno/previsoes.md) e preencha a coluna **"meu p
 # Parte II: prática
 
 ## Ambiente
+
+![Topologia na AWS, região us-east-1, VPC padrão, dentro do Security Group lab-dfspark-sg que libera o tráfego entre as três instâncias. O navegador do aluno acessa o lab-bench-hub, com code-server na porta 8080, Grafana na 3000, Prometheus e o harness bench. O hub manda SQL por HTTP e coleta métricas de lab-bench-datafusion, com o agente na porta 7000, o processo do motor com um SessionContext, node_exporter na 9100 e os dados TPC-H SF1 e SF10, e de lab-bench-spark, igual mas com uma SparkSession com o Comet. As duas máquinas de motor leem do bucket S3 da sessão no E8. O AWS CloudShell executa o launch-lab.sh. Na nota: cada motor tem uma máquina inteira de 2 vCPU e 16 GB, os dados são gerados em cada máquina e conferidos por sha256, e o custo é de cerca de 0,38 dólar por hora.](diagramas/02a-topologia.svg)
 
 Este laboratório usa **três instâncias EC2 `r5.large`** (2 vCPU, 16 GB, sem *burst* de CPU), provisionadas pelo **AWS CloudShell**, e um **bucket S3** da sessão. É o maior tamanho que o AWS Academy (Learner Lab) permite:
 
@@ -181,6 +189,8 @@ Se a sessão do AWS Academy expirar, as instâncias serão paradas. **Não execu
 ---
 
 ## 2. O harness e os dados
+
+![O harness. No hub, bench run eXX mede o e2e_ms de ponta a ponta e grava results/eXX-*.csv; bench gen e bench check garantem os mesmos bytes e as mesmas respostas; Prometheus e Grafana mostram os dashboards Recursos e JVM × Rust. O hub envia POST /sql com sql, sf e modo para o agente de cada máquina, na porta 7000. Na máquina do DataFusion, o agente mede RSS de pico, CPU e bytes lidos do processo pelo /proc e expõe /metrics, e o processo do motor mantém um SessionContext vivo e mede o exec_ms por dentro, executando e descartando o resultado. Na máquina do Spark, o agente mede também a heap e o GC da JVM por MXBeans, e o processo do motor mantém uma SparkSession viva, com ou sem Comet, e mede o exec_ms gravando no formato noop. Na nota: trocar de variante é reiniciar o processo do motor; o E1 é a exceção, com um processo novo por medição.](diagramas/02b-harness.svg)
 
 O `bench` é um programa em Python que está em [`bench/`](bench/). Ele nunca roda motor no hub: manda SQL por HTTP para o **agente** de cada máquina ([`ambiente/motor/agente.py`](ambiente/motor/agente.py)), que mantém um processo com **uma sessão viva** ([`ambiente/motor/motor.py`](ambiente/motor/motor.py)): um `SessionContext` do DataFusion ou uma `SparkSession`. Trocar de variante (ex.: de `spark` para `comet`) é **reiniciar esse processo** com outra configuração. Vale abrir o código de um experimento antes de rodá-lo: ele é curto de propósito.
 
