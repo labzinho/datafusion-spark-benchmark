@@ -232,6 +232,12 @@ class Spark:
             df.createOrReplaceTempView(t)
         self.sf, self.fonte = sf, fonte
 
+    def jvm_mem(self):
+        """Heap usada e GC acumulado, lidos de dentro da JVM (MXBeans): o agente consulta a cada 1 s.
+        (Não use o jstat: cada chamada sobe uma JVM nova e rouba CPU do motor.)"""
+        mf = self.jvm.java.lang.management.ManagementFactory
+        return {"heap_bytes": mf.getMemoryMXBean().getHeapMemoryUsage().getUsed(), "gc_ms": self._gc_ms()}
+
     def _gc_ms(self):
         mf = self.jvm.java.lang.management.ManagementFactory
         return sum(b.getCollectionTime() for b in mf.getGarbageCollectorMXBeans())
@@ -309,6 +315,8 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/info":
             return self._json(200, M.info())
+        if self.path == "/jvm":
+            return self._json(200, M.jvm_mem() if hasattr(M, "jvm_mem") else {})
         self._json(404, {"erro": "rota desconhecida"})
 
     def do_POST(self):

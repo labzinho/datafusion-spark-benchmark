@@ -37,12 +37,20 @@ def run(a):
 
 
 def relatorio(sf):
-    arqs = sorted(config.RESULTS.glob("e05-*.csv"))
+    """Junta as rodadas do E5: para cada variante, vale a rodada MAIS RECENTE que a mediu."""
+    arqs = sorted(config.RESULTS.glob("e05-2*.csv"))
     if not arqs:
         raise SystemExit("nenhum resultado do E5 ainda (a rodada do boot terminou? veja /var/log/bench-e05.log no hub)")
-    print(f"  lendo {arqs[-1].name}")
-    with open(arqs[-1]) as f:
-        rows = list(csv.DictReader(f))
+    por_variante = {}
+    for arq in arqs:
+        with open(arq) as f:
+            rows = list(csv.DictReader(f))
+        for v in dict.fromkeys(r["motor"] for r in rows):
+            por_variante[v] = (arq.name, [r for r in rows if r["motor"] == v])
+    rows = []
+    for v in [x for x in variantes.PRINCIPAIS if x in por_variante] + [x for x in por_variante if x not in variantes.PRINCIPAIS]:
+        print(f"  {v}: {por_variante[v][0]}")
+        rows += por_variante[v][1]
     for r in rows:
         try:
             r["valor"] = float(r["valor"])

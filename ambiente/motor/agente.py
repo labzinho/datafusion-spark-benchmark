@@ -100,18 +100,6 @@ def jvm_pid(pids):
     return None
 
 
-def jstat(pid):
-    """Heap usada (bytes) e tempo total de GC (s) da JVM, pelo jstat do JDK."""
-    try:
-        r = subprocess.run(["jstat", "-gc", str(pid)], capture_output=True, text=True, timeout=5)
-        cab, val = r.stdout.split("\n")[:2]
-        d = dict(zip(cab.split(), val.split()))
-        usado = sum(float(d.get(k, 0) or 0) for k in ("S0U", "S1U", "EU", "OU")) * 1024
-        return usado, float(d.get("GCT", 0) or 0)
-    except Exception:
-        return None, None
-
-
 class Motor:
     """O processo filho com a sessão do motor."""
 
@@ -177,6 +165,7 @@ class Motor:
         return arvore(self.proc.pid) if self.vivo() else []
 
     def _amostra(self):
+        ult_jvm = 0.0
         while True:
             try:
                 pids = self.pids()
@@ -184,15 +173,14 @@ class Motor:
                 self.rss = rss
                 for k in list(self.em_curso):
                     self.em_curso[k] = max(self.em_curso.get(k, 0), rss)
-                if MOTOR == "spark" and pids:
-                    self.jvm = self.jvm if self.jvm in pids else jvm_pid(pids)
-                    if self.jvm:
-                        h, g = jstat(self.jvm)
-                        if h is not None:
-                            self.heap, self.gc_s = h, g
+                if MOTOR == "spark" and pids and time.time() - ult_jvm >= 1:
+                    ult_jvm = time.time()
+                    j = _get(f"http://127.0.0.1:{PORTA_MOTOR}/jvm", 2)
+                    if j:
+                        self.heap, self.gc_s = j["heap_bytes"], j["gc_ms"] / 1000
             except Exception:
                 pass
-            time.sleep(0.2)
+            time.sleep(0.25)
 
 
 def padrao():
@@ -418,10 +406,10 @@ def metricas():
     ]
     if MOTOR == "spark":
         linhas += [
-            "# HELP bench_jvm_heap_usada_bytes Heap usada pela JVM do Spark (jstat)",
+            "# HELP bench_jvm_heap_usada_bytes Heap usada pela JVM do Spark (MemoryMXBean)",
             "# TYPE bench_jvm_heap_usada_bytes gauge",
             f'bench_jvm_heap_usada_bytes{{motor="{MOTOR}"}} {M.heap}',
-            "# HELP bench_jvm_gc_segundos_total Tempo acumulado de coleta de lixo (jstat GCT)",
+            "# HELP bench_jvm_gc_segundos_total Tempo acumulado de coleta de lixo (GarbageCollectorMXBean)",
             "# TYPE bench_jvm_gc_segundos_total counter",
             f'bench_jvm_gc_segundos_total{{motor="{MOTOR}"}} {M.gc_s}',
         ]
