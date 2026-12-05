@@ -115,15 +115,16 @@ class DataFusion:
                 "pushdown_filters": _df_conf(self.ctx, "datafusion.execution.parquet.pushdown_filters")}
 
     def registra(self, sf, fonte):
-        if (sf, fonte) == (self.sf, self.fonte):
-            return
+        lista = tabelas(sf, fonte)
+        if (sf, fonte, lista) == (self.sf, self.fonte, getattr(self, "lista", None)):
+            return  # nada mudou (uma tabela derivada nova, como a do E2, força registrar de novo)
         if fonte == "s3" and not getattr(self, "_s3", False):
             from datafusion.object_store import AmazonS3
             self.ctx.register_object_store("s3://", AmazonS3(bucket_name=os.environ["BUCKET"],
                                                              region=os.environ.get("AWS_REGION", "us-east-1"),
                                                              **_s3_extra()), None)
             self._s3 = True
-        for t in tabelas(sf, fonte):
+        for t in lista:
             try:
                 self.ctx.deregister_table(t)
             except Exception:
@@ -132,7 +133,7 @@ class DataFusion:
                 self.ctx.register_csv(t, f"{pasta(sf, fonte)}/{t}.csv", has_header=True)
             else:
                 self.ctx.register_parquet(t, f"{pasta(sf, fonte)}/{t}.parquet")
-        self.sf, self.fonte = sf, fonte
+        self.sf, self.fonte, self.lista = sf, fonte, lista
 
     def sql(self, q, modo, limite):
         out = {}
@@ -222,15 +223,16 @@ class Spark:
                 "ui": sc.uiWebUrl}
 
     def registra(self, sf, fonte):
-        if (sf, fonte) == (self.sf, self.fonte):
-            return
-        for t in tabelas(sf, fonte):
+        lista = tabelas(sf, fonte)
+        if (sf, fonte, lista) == (self.sf, self.fonte, getattr(self, "lista", None)):
+            return  # nada mudou (uma tabela derivada nova, como a do E2, força registrar de novo)
+        for t in lista:
             if fonte == "csv":
                 df = self.spark.read.option("header", True).option("inferSchema", True).csv(f"{pasta(sf, fonte)}/{t}.csv")
             else:
                 df = self.spark.read.parquet(f"{pasta(sf, fonte)}/{t}.parquet")
             df.createOrReplaceTempView(t)
-        self.sf, self.fonte = sf, fonte
+        self.sf, self.fonte, self.lista = sf, fonte, lista
 
     def jvm_mem(self):
         """Heap usada e GC acumulado, lidos de dentro da JVM (MXBeans): o agente consulta a cada 1 s.

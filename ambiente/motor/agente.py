@@ -250,7 +250,9 @@ def manifesto(destino):
 
 DERIVADAS = {
     # mesma escrita (writer do DataFusion, mesmos row groups e compressão); só a ORDEM das linhas muda
-    "lineitem_desord": "SELECT * FROM lineitem",
+    # ORDER BY explícito também na desordenada: é a ordem original do gerador (por pedido), e sem ele
+    # a escrita em paralelo embaralha as linhas e o sha256 muda de uma máquina para outra
+    "lineitem_desord": "SELECT * FROM lineitem ORDER BY l_orderkey, l_linenumber",
     "lineitem_ord": "SELECT * FROM lineitem ORDER BY l_shipdate, l_orderkey, l_linenumber",
 }
 
